@@ -1,0 +1,95 @@
+version: '3.8'
+
+# OpenTelemetry Demo with Grafana Alloy
+#
+# Services:
+# - frontend: Nginx serving HTML/JS with OTEL browser instrumentation
+# - backend: Node.js API with OTEL auto-instrumentation
+# - alloy: Grafana Alloy (OTEL collector) forwarding to Grafana Cloud
+#
+# Network architecture:
+# Browser -> frontend:80 -> backend:3000 -> alloy:4318 -> Grafana Cloud
+#
+# To run:
+# 1. Set environment variables in .env file (see .env.example)
+# 2. Run: docker-compose up --build
+
+services:
+  # Backend API Service
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: order-backend
+    ports:
+      - "3000:3000"
+    environment:
+      # Service configuration
+      - PORT=3000
+      - ENVIRONMENT=demo
+
+      # OpenTelemetry configuration
+      - OTEL_SERVICE_NAME=order-backend
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318/v1/traces
+    depends_on:
+      - alloy
+    networks:
+      - otel-demo
+    restart: unless-stopped
+
+  # Frontend Service
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: order-frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+      - alloy
+    networks:
+      - otel-demo
+    restart: unless-stopped
+
+  # Grafana Alloy (OpenTelemetry Collector)
+  # Receives traces from frontend and backend, forwards to Grafana Cloud
+  alloy:
+    image: grafana/alloy:latest
+    container_name: grafana-alloy
+    ports:
+      - "4317:4317"  # OTLP gRPC
+      - "4318:4318"  # OTLP HTTP
+      - "12345:12345"  # Alloy UI
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+    environment:
+      # !!! REPLACE THESE WITH YOUR GRAFANA CLOUD CREDENTIALS !!!
+      #
+      # Get these from your Grafana Cloud account:
+      # 1. GRAFANA_CLOUD_OTLP_ENDPOINT: https://grafana.com/docs/grafana-cloud/monitor-infrastructure/otlp/send-data-otlp/
+      #    Format: https://otlp-gateway-{region}.grafana.net/otlp
+      #    Example: https://otlp-gateway-prod-us-east-0.grafana.net/otlp
+      #
+      # 2. GRAFANA_CLOUD_INSTANCE_ID: Your Grafana Cloud instance ID (numeric)
+      #    Found in your Grafana Cloud portal under "Details"
+      #
+      # 3. GRAFANA_CLOUD_API_TOKEN: Create at https://grafana.com/profile/api-keys
+      #    Required permissions: MetricsPublisher, TracesPublisher
+      #
+      - GRAFANA_CLOUD_OTLP_ENDPOINT=${GRAFANA_CLOUD_OTLP_ENDPOINT:-https://otlp-gateway-prod-us-east-0.grafana.net/otlp}
+      - GRAFANA_CLOUD_INSTANCE_ID=${GRAFANA_CLOUD_INSTANCE_ID:-YOUR_INSTANCE_ID_HERE}
+      - GRAFANA_CLOUD_API_TOKEN=${GRAFANA_CLOUD_API_TOKEN:-YOUR_API_TOKEN_HERE}
+    networks:
+      - otel-demo
+    restart: unless-stopped
+
+networks:
+  otel-demo:
+    driver: bridge
+    name: otel-demo-network

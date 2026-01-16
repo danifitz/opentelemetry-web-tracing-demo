@@ -1,0 +1,84 @@
+/*
+ * Grafana Alloy Configuration for OpenTelemetry
+ *
+ * Alloy is Grafana's distribution of the OpenTelemetry Collector.
+ * This configuration:
+ * 1. Receives OTLP traces via HTTP (from frontend and backend)
+ * 2. Processes and batches the traces
+ * 3. Exports them to Grafana Cloud
+ *
+ * Key components:
+ * - otelcol.receiver.otlp: Receives traces via OTLP/HTTP protocol
+ * - otelcol.processor.batch: Batches traces for efficient export
+ * - otelcol.exporter.otlphttp: Sends traces to Grafana Cloud via HTTP
+ *
+ * Architecture:
+ * Frontend (browser) -> nginx proxy -> Alloy OTLP receiver
+ * Backend (Node.js) -> Alloy OTLP receiver
+ * Alloy -> Grafana Cloud
+ */
+
+// OTLP Receiver - receives traces from instrumented applications
+// Listens on port 4318 for HTTP, 4317 for gRPC
+otelcol.receiver.otlp "default" {
+  // HTTP endpoint for OTLP traces
+  // This is what our frontend and backend send to
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  // gRPC endpoint (not used in this demo, but available)
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+
+  // Forward received traces to the batch processor
+  output {
+    traces  = [otelcol.processor.batch.default.input]
+  }
+}
+
+// Batch Processor - batches traces before sending to reduce network overhead
+// This improves performance and reduces costs
+otelcol.processor.batch "default" {
+  // Batch configuration
+  // send_batch_size: Send when this many spans are collected
+  // timeout: Send after this duration even if batch isn't full
+  send_batch_size = 100
+  timeout = "10s"
+
+  // Forward batched traces to the exporter
+  output {
+    traces = [otelcol.exporter.otlphttp.grafana_cloud.input]
+  }
+}
+
+// OTLP Exporter - sends traces to Grafana Cloud
+// You need to configure these environment variables:
+// - GRAFANA_CLOUD_OTLP_ENDPOINT: Your Grafana Cloud OTLP endpoint
+// - GRAFANA_CLOUD_INSTANCE_ID: Your Grafana Cloud instance ID
+// - GRAFANA_CLOUD_API_TOKEN: Your Grafana Cloud API token
+otelcol.exporter.otlphttp "grafana_cloud" {
+  client {
+    // Grafana Cloud OTLP endpoint
+    // Format: https://otlp-gateway-{region}.grafana.net/otlp
+    // Example: https://otlp-gateway-prod-us-east-0.grafana.net/otlp
+    endpoint = env("GRAFANA_CLOUD_OTLP_ENDPOINT")
+
+    // Authentication using Basic Auth
+    // Username is your Grafana Cloud instance ID
+    // Password is your Grafana Cloud API token
+    auth = otelcol.auth.basic.grafana_cloud.handler
+  }
+}
+
+// Basic Auth configuration for Grafana Cloud
+otelcol.auth.basic "grafana_cloud" {
+  // Username: Your Grafana Cloud instance ID (numeric)
+  username = env("GRAFANA_CLOUD_INSTANCE_ID")
+
+  // Password: Your Grafana Cloud API token
+  // Generate at: https://grafana.com/profile/api-keys
+  // Required permissions: MetricsPublisher, TracesPublisher
+  password = env("GRAFANA_CLOUD_API_TOKEN")
+}

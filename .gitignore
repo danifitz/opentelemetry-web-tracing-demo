@@ -1,0 +1,25 @@
+# Environment variables with secrets
+.env
+
+# Node modules
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Docker
+.docker/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
