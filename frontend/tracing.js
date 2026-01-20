@@ -17,6 +17,7 @@
  * In production, you'd typically use a collector endpoint that handles CORS.
  */
 
+import { trace, context } from '@opentelemetry/api';
 import { WebTracerProvider } from '@opentelemetry/sdk-trace-web';
 import { registerInstrumentations } from '@opentelemetry/instrumentation';
 import { FetchInstrumentation } from '@opentelemetry/instrumentation-fetch';
@@ -29,21 +30,40 @@ import { Resource } from '@opentelemetry/resources';
 import { SEMRESATTRS_SERVICE_NAME, SEMRESATTRS_SERVICE_VERSION, SEMRESATTRS_DEPLOYMENT_ENVIRONMENT } from '@opentelemetry/semantic-conventions';
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
 
+// grafana faro
+import { initializeFaro } from '@grafana/faro-web-sdk';
+import { FaroMetaAttributesSpanProcessor, FaroTraceExporter } from '@grafana/faro-web-tracing';
+
+const VERSION = '1.0.0';
+const NAME = 'order-frontend';
+const COLLECTOR_URL = 'https://faro-collector-prod-eu-west-2.grafana.net/collect/c9909e21c3144fd078532707a1fc6599';
+const ENVIRONMENT = 'production';
+
 // Create resource to identify this frontend service
 const resource = Resource.default().merge(
   new Resource({
-    [SEMRESATTRS_SERVICE_NAME]: 'order-frontend',
-    [SEMRESATTRS_SERVICE_VERSION]: '1.0.0',
-    [SEMRESATTRS_DEPLOYMENT_ENVIRONMENT]: 'demo',
+    [SEMRESATTRS_SERVICE_NAME]: NAME,
+    [SEMRESATTRS_SERVICE_VERSION]: VERSION,
+    [SEMRESATTRS_DEPLOYMENT_ENVIRONMENT]: ENVIRONMENT,
   })
 );
+
+// initialize faro
+const faro = initializeFaro({
+  url: COLLECTOR_URL,
+  app: {
+    name: NAME,
+    version: VERSION,
+    environment: ENVIRONMENT
+  }
+});
 
 // Configure OTLP exporter
 // Note: Sending to backend API which will proxy to Alloy
 // This avoids CORS issues with browser-to-collector communication
-const exporter = new OTLPTraceExporter({
-  url: '/otlp/v1/traces', // Proxied through nginx to alloy:4318
-});
+// const exporter = new OTLPTraceExporter({
+//   url: '/otlp/v1/traces', // Proxied through nginx to alloy:4318
+// });
 
 // Create and configure the tracer provider
 const provider = new WebTracerProvider({
@@ -52,11 +72,20 @@ const provider = new WebTracerProvider({
 
 // Use BatchSpanProcessor for better performance
 // Batches multiple spans before sending to reduce network overhead
-provider.addSpanProcessor(new BatchSpanProcessor(exporter, {
-  maxQueueSize: 100,
-  maxExportBatchSize: 10,
-  scheduledDelayMillis: 500,
-}));
+// provider.addSpanProcessor(new BatchSpanProcessor(exporter, {
+//   maxQueueSize: 100,
+//   maxExportBatchSize: 10,
+//   scheduledDelayMillis: 500,
+// }));
+
+// Use Faro's trace exporter with BatchSpanProcessor for better performance
+// Batches multiple spans before sending to reduce network overhead
+provider.addSpanProcessor(
+  new FaroMetaAttributesSpanProcessor(
+    new BatchSpanProcessor(new FaroTraceExporter({ api: faro.api })),
+    faro.metas
+  )
+);
 
 // Register the provider
 provider.register({
@@ -88,6 +117,9 @@ registerInstrumentations({
     }),
   ],
 });
+
+// register OTel with Faro
+faro.api.initOTEL(trace, context);
 
 console.log('OpenTelemetry browser tracing initialized');
 console.log('Service: order-frontend');
